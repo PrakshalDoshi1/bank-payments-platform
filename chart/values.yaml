@@ -1,7 +1,7 @@
 image:
   repository: ghcr.io/prakshaldoshi1/bank-payments-platform/payments-api
   # The CI pipeline proposes a new digest on a release branch. Merging it is the release.
-  digest: ""
+  digest: "sha256:b9467dbe9c89c43057992ffd25685c3964163f0e806f0e39af53be0f223596b1"
   # Only used when digest is empty (local mode and CI tests).
   tag: dev
 
