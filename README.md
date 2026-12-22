@@ -1,6 +1,6 @@
 # Bank payments platform
 
-A small payments service on Kubernetes, released and operated the way a bank has to do it: every change is approved and traceable, only signed images run, each part can reach only what it needs, and recovery is tested.
+A small payments service on Kubernetes, released and operated the way a bank has to do it: every release is approved and traceable, only signed images run, each part can reach only what it needs, and recovery is tested.
 
 This is a personal project. It runs in a free GitHub codespace or on a laptop, and all accounts and payments are made up.
 

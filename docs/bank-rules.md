@@ -4,7 +4,7 @@ Banks in Canada follow [Guideline B-13, Technology and Cyber Risk Management](ht
 
 | B-13 section | What it asks for | What this project does | How to see it |
 | --- | --- | --- | --- |
-| 2.5.1 Change management | Production changes are documented, assessed, tested and approved | Every change is a pull request. CI runs the tests and a full installation. Argo CD deploys only the main branch | Merged pull requests, and Argo CD history |
+| 2.5.1 Change management | Production changes are documented, assessed, tested and approved | CI runs the tests and a full installation for every change. A new image goes live only through a release pull request. Argo CD deploys only the main branch | Merged pull requests, and Argo CD history |
 | 2.5.2 Segregation of duties | The same person cannot develop, authorize and release a change | The pipeline cannot deploy, and an image not signed by it is refused. **Simulated:** one person owns this repository, so there is no second approver | [ci.yaml](../.github/workflows/ci.yaml), [signed-images.yaml](../deploy/policies/signed-images.yaml) |
 | 2.5.3 Traceability | Change records are complete and cannot be tampered with | A running image has a digest. The digest leads to a release commit, a signature and a pipeline run | `git log chart/values.yaml` |
 | 2.6 Patch management | Patches are tested and applied in time | CI stops on serious vulnerabilities that have a fix. Images take security updates when built | The `image` job in CI |
