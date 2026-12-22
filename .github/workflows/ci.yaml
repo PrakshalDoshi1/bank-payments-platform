@@ -1,0 +1,156 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Code style and tests against a real PostgreSQL
+        run: scripts/test.sh
+
+  configuration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      KUBECONFORM: https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz
+      KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
+    steps:
+      - uses: actions/checkout@v7
+      - run: scripts/tools.sh
+      - name: Helm chart and Kubernetes files
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/kubeconform.tgz" "$KUBECONFORM"
+          echo "$KUBECONFORM_SHA256  $RUNNER_TEMP/kubeconform.tgz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/kubeconform.tgz" -C .tools kubeconform
+          export PATH="$PWD/.tools:$PATH"
+          helm lint chart
+          helm template payments chart -n payments | kubeconform -strict -summary
+          kubectl kustomize deploy/monitoring | kubeconform -strict -summary
+      - name: Terraform
+        run: |
+          export PATH="$PWD/.tools:$PATH"
+          terraform -chdir=infra fmt -check
+          terraform -chdir=infra init -backend=false -input=false
+          terraform -chdir=infra validate
+      - name: Shell scripts
+        run: shellcheck -x -P scripts scripts/*.sh chart/files/*.sh
+
+  end-to-end:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - run: scripts/tools.sh
+      - name: Start the whole system on a kind cluster
+        run: scripts/up.sh --local
+      - name: Check payments, network rules and permissions
+        run: scripts/check.sh
+      - name: Destroy the database and restore it
+        run: |
+          scripts/drill.sh --yes
+          cat docs/drill-report.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Show what went wrong
+        if: failure()
+        run: |
+          export PATH="$PWD/.tools:$PATH"
+          kubectl get pods -A
+          kubectl get events -A --sort-by=.lastTimestamp | tail -40
+
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TRIVY: https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz
+      TRIVY_SHA256: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build -t payments-api:scan app
+      - name: Stop if the image has a serious vulnerability that has a fix
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/trivy.tgz" "$TRIVY"
+          echo "$TRIVY_SHA256  $RUNNER_TEMP/trivy.tgz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/trivy.tgz" -C "$RUNNER_TEMP" trivy
+          "$RUNNER_TEMP/trivy" image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 payments-api:scan
+
+  # Runs only on main, after everything above has passed. It cannot deploy: it proposes a release
+  # on a branch, and a person decides by opening and merging a pull request.
+  release:
+    if: github.event_name == 'push'
+    needs: [test, configuration, end-to-end, image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # push the release branch
+      packages: write # push the image
+      id-token: write # prove to Sigstore which workflow signs the image
+    env:
+      COSIGN: https://github.com/sigstore/cosign/releases/download/v3.1.7/cosign-linux-amd64
+      COSIGN_SHA256: 51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe
+      BEFORE: ${{ github.event.before }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Is there something new to release?
+        id: changed
+        run: |
+          if grep -q '^  digest: ""' chart/values.yaml || ! git diff --quiet "$BEFORE" HEAD -- app; then
+            echo "yes=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "The app did not change, so there is no new image." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Build, push and sign the image
+        if: steps.changed.outputs.yes
+        id: publish
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/cosign" "$COSIGN"
+          echo "$COSIGN_SHA256  $RUNNER_TEMP/cosign" | sha256sum --check
+          chmod +x "$RUNNER_TEMP/cosign"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+          image="ghcr.io/${GITHUB_REPOSITORY,,}/payments-api"
+          docker build -t "$image:$GITHUB_SHA" \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" app
+          docker push "$image:$GITHUB_SHA"
+          digest=$(docker buildx imagetools inspect "$image:$GITHUB_SHA" --format '{{.Manifest.Digest}}')
+
+          "$RUNNER_TEMP/cosign" sign --yes "$image@$digest"
+          "$RUNNER_TEMP/cosign" verify "$image@$digest" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/ci.yaml@refs/heads/main" > /dev/null
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Propose the release
+        if: steps.changed.outputs.yes
+        env:
+          DIGEST: ${{ steps.publish.outputs.digest }}
+        run: |
+          branch="release/${GITHUB_SHA::8}"
+          git switch -c "$branch"
+          sed -i "s|^  digest: .*|  digest: \"$DIGEST\"|" chart/values.yaml
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -m "Release payments-api ${GITHUB_SHA::8}" -m "Image $DIGEST" chart/values.yaml
+          git push --force origin "$branch"
+          {
+            echo "## A release is ready for approval"
+            echo "Image digest: \`$DIGEST\`"
+            echo
+            echo "[Open the release pull request](https://github.com/$GITHUB_REPOSITORY/compare/main...$branch?expand=1). Merging it deploys the image."
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,42 @@
+# Built into Kubernetes, no extra tool needed. Closes the gap left by the signature policy:
+# without it, an unsigned image from any other registry could still run.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: payments-allowed-images
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods, pods/ephemeralcontainers]
+  variables:
+    - name: containers
+      expression: >-
+        object.spec.containers + object.spec.?initContainers.orValue([])
+    - name: images
+      expression: >-
+        variables.containers.map(c, c.image)
+        + object.spec.?ephemeralContainers.orValue([]).map(c, c.image)
+  validations:
+    - expression: >-
+        variables.images.all(image,
+          image.startsWith('ghcr.io/prakshaldoshi1/bank-payments-platform/')
+          || image.startsWith('docker.io/library/postgres:')
+          || image.startsWith('docker.io/openbao/openbao:'))
+      message: this image is not on the approved list for the payments namespace
+    - expression: variables.images.all(image, image.contains('@sha256:'))
+      message: images must be pinned by digest, because a tag can be moved to a different image
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: payments-allowed-images
+spec:
+  policyName: payments-allowed-images
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels: {kubernetes.io/metadata.name: payments}

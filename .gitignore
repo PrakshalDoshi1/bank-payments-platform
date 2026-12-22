@@ -1,0 +1,10 @@
+.tools
+.local/
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.terraform/
+*.tfstate
+*.tfstate.*
+*Zone.Identifier

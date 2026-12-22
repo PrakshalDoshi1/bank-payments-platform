@@ -1,0 +1,38 @@
+{{- define "payments.migrateSpec" -}}
+backoffLimit: 5
+template:
+  metadata:
+    labels: {app: payments-migrate}
+  spec:
+    restartPolicy: OnFailure
+    serviceAccountName: payments-migrate
+    automountServiceAccountToken: false
+    securityContext:
+      {{- include "payments.podSecurity" 10001 | nindent 6 }}
+    initContainers:
+      {{- include "payments.fetchSecrets" (dict "root" . "role" "payments-migrate" "keys" "owner-password") | nindent 6 }}
+    containers:
+      - name: migrate
+        image: {{ include "payments.image" . }}
+        command: [python, -m, payments.migrate]
+        env:
+          - {name: DB_HOST, value: payments-db}
+        securityContext:
+          {{- include "payments.containerSecurity" . | nindent 10 }}
+        resources:
+          requests: {cpu: 50m, memory: 64Mi}
+          limits: {cpu: 500m, memory: 128Mi}
+        volumeMounts:
+          - {name: secrets, mountPath: /secrets, readOnly: true}
+          - {name: tmp, mountPath: /tmp}
+    volumes:
+      {{- include "payments.secretVolumes" . | nindent 6 }}
+{{- end }}
+{{- $spec := include "payments.migrateSpec" . }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  # Any change gets a new job, because a finished job cannot be changed.
+  name: payments-migrate-{{ sha256sum $spec | trunc 8 }}
+spec:
+  {{- $spec | nindent 2 }}

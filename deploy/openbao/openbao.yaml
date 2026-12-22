@@ -1,0 +1,108 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: openbao
+  namespace: openbao
+---
+# Lets OpenBao ask Kubernetes whether a pod's identity token is real.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: openbao-token-review
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:auth-delegator
+subjects:
+  - {kind: ServiceAccount, name: openbao, namespace: openbao}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: openbao
+  namespace: openbao
+data:
+  config.hcl: |
+    # Plain HTTP inside the cluster. A real bank would use TLS and several replicas.
+    listener "tcp" {
+      address     = "0.0.0.0:8200"
+      tls_disable = true
+    }
+    storage "raft" {
+      path    = "/data"
+      node_id = "openbao-0"
+    }
+    api_addr     = "http://openbao.openbao.svc.cluster.local:8200"
+    cluster_addr = "http://127.0.0.1:8201"
+    # Every read of a secret is written to the pod log. Secret values are hashed.
+    audit "file" "stdout" {
+      options = {
+        file_path = "stdout"
+      }
+    }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: openbao
+  namespace: openbao
+spec:
+  selector: {app: openbao}
+  ports:
+    - {name: http, port: 8200}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: openbao
+  namespace: openbao
+spec:
+  serviceName: openbao
+  replicas: 1
+  selector:
+    matchLabels: {app: openbao}
+  template:
+    metadata:
+      labels: {app: openbao}
+    spec:
+      serviceAccountName: openbao
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: openbao
+          image: docker.io/openbao/openbao:2.7.4@sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908
+          command: [bao, server, -config=/config/config.hcl]
+          env:
+            - {name: BAO_ADDR, value: "http://127.0.0.1:8200"}
+            - {name: HOME, value: /tmp}
+          ports:
+            - {name: http, containerPort: 8200}
+          # Ready means unsealed. It stays "not ready" until scripts/openbao.sh has run.
+          readinessProbe:
+            httpGet: {path: /v1/sys/health, port: http}
+            periodSeconds: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 512Mi}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: config
+          configMap: {name: openbao}
+        - name: tmp
+          emptyDir: {}
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: {requests: {storage: 256Mi}}

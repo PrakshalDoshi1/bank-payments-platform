@@ -1,0 +1,16 @@
+{
+  "name": "Bank payments platform",
+  // The default Codespaces image. It has Docker, and it does not use up your free storage.
+  "image": "mcr.microsoft.com/devcontainers/universal:linux",
+  "hostRequirements": { "cpus": 2, "memory": "8gb" },
+  "postCreateCommand": "make tools",
+  "forwardPorts": [3000, 8080, 8443, 9090, 9093],
+  "portsAttributes": {
+    "3000": { "label": "Dashboard" },
+    "8080": { "label": "Payments API" },
+    "8443": { "label": "Argo CD", "protocol": "https" },
+    "9090": { "label": "Prometheus" },
+    "9093": { "label": "Alertmanager" }
+  },
+  "otherPortsAttributes": { "onAutoForward": "ignore" }
+}

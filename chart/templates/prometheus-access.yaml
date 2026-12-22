@@ -1,0 +1,17 @@
+# Lets Prometheus find the pods in this namespace, and nothing more.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: prometheus-read-pods
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: prometheus-read-pods
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: prometheus-read-pods}
+subjects:
+  - {kind: ServiceAccount, name: prometheus, namespace: monitoring}

@@ -1,0 +1,15 @@
+# Argo CD may deploy only from this repository, and only into these places.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: bank
+  namespace: argocd
+spec:
+  sourceRepos: [https://github.com/PrakshalDoshi1/bank-payments-platform.git]
+  destinations:
+    - {server: https://kubernetes.default.svc, namespace: payments}
+    - {server: https://kubernetes.default.svc, namespace: monitoring}
+  clusterResourceWhitelist:
+    - {group: policies.kyverno.io, kind: ImageValidatingPolicy}
+    - {group: admissionregistration.k8s.io, kind: ValidatingAdmissionPolicy}
+    - {group: admissionregistration.k8s.io, kind: ValidatingAdmissionPolicyBinding}

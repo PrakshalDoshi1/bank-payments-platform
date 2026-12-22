@@ -1,0 +1,81 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: payments-db-init
+data:
+  roles.sh: |
+    {{- .Files.Get "files/roles.sh" | nindent 4 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: payments-db
+spec:
+  clusterIP: None
+  selector: {app: payments-db}
+  ports:
+    - {name: postgres, port: 5432}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: payments-db
+  labels: {app: payments-db}
+spec:
+  serviceName: payments-db
+  replicas: 1
+  selector:
+    matchLabels: {app: payments-db}
+  template:
+    metadata:
+      labels: {app: payments-db}
+    spec:
+      serviceAccountName: payments-db
+      automountServiceAccountToken: false
+      securityContext:
+        {{- include "payments.podSecurity" 70 | nindent 8 }}
+      initContainers:
+        {{- include "payments.fetchSecrets" (dict "root" . "role" "payments-db" "keys" "admin-password owner-password app-password") | nindent 8 }}
+      containers:
+        - name: postgres
+          image: {{ .Values.postgres.image }}
+          env:
+            - {name: POSTGRES_DB, value: payments}
+            - {name: POSTGRES_PASSWORD_FILE, value: /secrets/admin-password}
+          ports:
+            - {name: postgres, containerPort: 5432}
+          readinessProbe:
+            # -h makes this wait for the real server, not the temporary one used during setup.
+            exec: {command: [pg_isready, -h, 127.0.0.1, -U, postgres, -d, payments]}
+            periodSeconds: 3
+          livenessProbe:
+            exec: {command: [pg_isready, -h, 127.0.0.1, -U, postgres, -d, payments]}
+            initialDelaySeconds: 30
+            failureThreshold: 6
+          securityContext:
+            {{- include "payments.containerSecurity" . | nindent 12 }}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: "1", memory: 512Mi}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql}
+            - {name: init, mountPath: /docker-entrypoint-initdb.d, readOnly: true}
+            - {name: secrets, mountPath: /secrets, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+            - {name: run, mountPath: /var/run/postgresql}
+      volumes:
+        - name: init
+          configMap: {name: payments-db-init}
+        - name: run
+          emptyDir: {}
+        {{- include "payments.secretVolumes" . | nindent 8 }}
+  volumeClaimTemplates:
+    - apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: {{ .Values.postgres.storage }}

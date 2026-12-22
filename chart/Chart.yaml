@@ -1,0 +1,4 @@
+apiVersion: v2
+name: payments
+description: Payments API with a double-entry ledger
+version: 1.0.0

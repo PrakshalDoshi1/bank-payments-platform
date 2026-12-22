@@ -1,0 +1,21 @@
+image:
+  repository: ghcr.io/prakshaldoshi1/bank-payments-platform/payments-api
+  # The CI pipeline proposes a new digest on a release branch. Merging it is the release.
+  digest: ""
+  # Only used when digest is empty (local mode and CI tests).
+  tag: dev
+
+replicas: 2
+
+postgres:
+  image: docker.io/library/postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+  storage: 1Gi
+
+openbao:
+  image: docker.io/openbao/openbao:2.7.4@sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908
+  address: http://openbao.openbao.svc.cluster.local:8200
+
+backup:
+  schedule: "*/15 * * * *"
+  keep: 48
+  storage: 1Gi

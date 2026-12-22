@@ -1,0 +1,40 @@
+groups:
+  - name: payments
+    rules:
+      - alert: PaymentsDown
+        expr: (sum(payments_database_up{job="payments-api"}) or vector(0)) == 0
+        for: 15s
+        labels: {severity: critical}
+        annotations:
+          summary: No API pod can use the database, so payments are failing
+          runbook: docs/runbook.md#paymentsdown
+      - alert: PaymentsErrors
+        expr: |
+          sum(rate(payments_http_requests_total{status=~"5.."}[1m]))
+            / sum(rate(payments_http_requests_total[1m])) > 0.01
+        for: 30s
+        labels: {severity: critical}
+        annotations:
+          summary: More than 1% of requests are failing
+          runbook: docs/runbook.md#paymentserrors
+      - alert: PaymentsSlow
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(payments_http_request_seconds_bucket[5m]))) > 0.5
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: 5% of requests take longer than half a second
+          runbook: docs/runbook.md#paymentsslow
+      - alert: LedgerOutOfBalance
+        expr: max(abs(payments_ledger_sum_cents)) > 0
+        labels: {severity: critical}
+        annotations:
+          summary: Ledger entries do not add up to zero
+          runbook: docs/runbook.md#ledgeroutofbalance
+      - alert: BackupTooOld
+        expr: time() - max(payments_last_backup_timestamp_seconds) > 2400
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: The last good backup is more than 40 minutes old
+          runbook: docs/runbook.md#backuptooold
