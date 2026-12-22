@@ -111,6 +111,8 @@ jobs:
       - name: Is there something new to release?
         id: changed
         run: |
+          # A new or renamed branch has no earlier commit to compare with, so use the parent commit.
+          git cat-file -e "$BEFORE^{commit}" 2>/dev/null || BEFORE=HEAD^
           if grep -q '^  digest: ""' chart/values.yaml || ! git diff --quiet "$BEFORE" HEAD -- app; then
             echo "yes=true" >> "$GITHUB_OUTPUT"
           else
