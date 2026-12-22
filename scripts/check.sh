@@ -92,6 +92,17 @@ if k get validatingadmissionpolicybinding payments-allowed-images >/dev/null 2>&
   running=$(k -n payments get deployment payments-api -o jsonpath='{.spec.template.spec.containers[0].image}')
   by_tag() { pod_spec check-tag "${running%@*}:latest" | k apply --dry-run=server -f -; }
   refused "an image without a digest is refused" "pinned by digest" by_tag
+  signed() { pod_spec check-signed "$running" | k apply --dry-run=server -f -; }
+  if signed >/dev/null 2>&1; then ok "the image that the pipeline signed is accepted"; else bad "the image that the pipeline signed is accepted"; fi
+  # The signature is stored next to the image, as an object that is itself not signed.
+  if [[ $running == ghcr.io/* ]]; then
+    path=${running#ghcr.io/} path=${path%@*}
+    pull_token=$(curl -s "https://ghcr.io/token?scope=repository:$path:pull" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
+    digest=$(curl -fsSI -H "Authorization: Bearer $pull_token" -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json' \
+      "https://ghcr.io/v2/$path/manifests/sha256-${running##*sha256:}" | tr -d '\r' | sed -n 's/^docker-content-digest: //Ip')
+    unsigned() { pod_spec check-unsigned "${running%@*}@$digest" | k apply --dry-run=server -f -; }
+    refused "an image that the pipeline did not sign is refused" "not signed by the CI pipeline" unsigned
+  fi
 fi
 
 say "$passed passed, $failed failed"
