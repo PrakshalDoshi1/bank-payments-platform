@@ -23,6 +23,7 @@ wait_for() {
 }
 
 # Prints one secret from OpenBao without putting the token on a command line.
+# shellcheck disable=SC2016 # The variables belong to the shell inside the pod.
 read_secret() {
   k -n openbao exec -i openbao-0 -- sh -c \
     'read -r BAO_TOKEN; export BAO_TOKEN; exec bao kv get -mount=secret -field="$1" "payments/$1"' _ "$1" \

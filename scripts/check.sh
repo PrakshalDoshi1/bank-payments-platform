@@ -58,6 +58,7 @@ refused "monitoring cannot reach the database" blocked from_prometheus "$db_ip" 
 say "Permissions"
 refused "the API's service account cannot read Kubernetes secrets" '^no' \
   k auth can-i get secrets -n payments --as system:serviceaccount:payments:payments-api
+# shellcheck disable=SC2016 # The variables belong to the shell inside the pod.
 as_api() { # Logs in to OpenBao as the API does, then reads one secret
   k -n payments create token payments-api --audience=openbao |
     k -n openbao exec -i openbao-0 -- sh -ec '
